@@ -5,6 +5,8 @@ from html import escape
 from pathlib import Path
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 
 from bs4 import BeautifulSoup
@@ -64,10 +66,31 @@ def parse_events(html):
         events.append({"date": event_date, "title": title, "venue": venue, "city": city})
     return sorted(events, key=lambda item: (item["date"], item["title"].casefold()))
 
+def fetch_source():
+    """Fetch the official agenda, retrying transient failures a few times."""
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/126.0 Safari/537.36 JP-Fans-AgendaBot/1.1"
+        ),
+        "Accept": "text/html,application/xhtml+xml",
+        "Accept-Language": "nl-NL,nl;q=0.9",
+    }
+    last_error = None
+    for attempt in range(1, 4):
+        try:
+            request = urllib.request.Request(SOURCE, headers=headers)
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.read().decode("utf-8", errors="replace")
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            last_error = error
+            print(f"Fetch attempt {attempt} failed: {error}", file=sys.stderr)
+            if attempt < 3:
+                time.sleep(15 * attempt)
+    raise RuntimeError(f"Could not fetch {SOURCE} after 3 attempts: {last_error}")
+
 def main():
-    request = urllib.request.Request(SOURCE, headers={"User-Agent": "JP-Fans-AgendaBot/1.0"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        source_html = response.read().decode("utf-8", errors="replace")
+    source_html = fetch_source()
     events = parse_events(source_html)
     if len(events) < 3:
         raise RuntimeError(f"Only {len(events)} events parsed; refusing to overwrite the agenda.")
